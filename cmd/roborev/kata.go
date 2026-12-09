@@ -103,7 +103,7 @@ func kataCreateCmd() *cobra.Command {
 
 func kataCommentCmd() *cobra.Command {
 	var issueSelector, force, jsonOutput bool
-	var message string
+	var message, reason string
 	targets := map[string]*string{}
 	cmd := &cobra.Command{
 		Use:   "comment <job-id|issue>",
@@ -126,9 +126,17 @@ func kataCommentCmd() *cobra.Command {
 			if strings.TrimSpace(message) == "" {
 				return validationErr(cmd, errors.New("--message (-m) is required"))
 			}
+			var reasonPtr *string
+			if cmd.Flags().Changed("reason") {
+				reasonPtr = &reason
+			}
+			if _, err := kata.EncodeRefuteReason(kind, message, reasonPtr); err != nil {
+				return validationErr(cmd, err)
+			}
 			req := generated.KataCommentRequest{
 				Target: target,
 				Kind:   kind,
+				Reason: reasonPtr,
 				Body:   message,
 			}
 			if force {
@@ -169,6 +177,9 @@ func kataCommentCmd() *cobra.Command {
 				issueLabel = fmt.Sprintf("%s (%s)", sanitizeSearchSingleLine(*resp.IssueRef), issueLabel)
 			}
 			fmt.Fprintf(out, "%s %s on %s\n", action, sanitizeSearchSingleLine(resp.Kind), issueLabel)
+			if resp.Reason != nil && *resp.Reason != "" {
+				fmt.Fprintf(out, "Reason: %s\n", sanitizeSearchSingleLine(*resp.Reason))
+			}
 			fmt.Fprintf(out, "Comment UID: %s\n", sanitizeSearchSingleLine(resp.CommentUID))
 			fmt.Fprintf(out, "Reply to: %s\n", sanitizeSearchSingleLine(resp.ReplyToUID))
 			author := sanitizeSearchSingleLine(resp.Author)
@@ -186,6 +197,7 @@ func kataCommentCmd() *cobra.Command {
 		cmd.Flags().StringVar(val, k, "", "target finding number, comment UID, or c:<handle>")
 	}
 	cmd.Flags().StringVarP(&message, "message", "m", "", "reply message or evidence")
+	cmd.Flags().StringVar(&reason, "reason", "", "refute reason: false-positive, spurious, or risk-accepted")
 	cmd.Flags().BoolVar(&issueSelector, "issue", false, "interpret selector as a Kata issue ref")
 	cmd.Flags().BoolVar(&force, "force", false, "allow a duplicate reply kind from the same actor and teammate")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "output as JSON")
@@ -319,11 +331,20 @@ func renderKataReply(out io.Writer, indent string, reply generated.FindingReply,
 		}
 		fmt.Fprintf(out, " [in reply to %s]", parent)
 	}
+	if reply.ReasonState != nil && *reply.ReasonState == kata.ReasonStateExplicit && reply.Reason != nil && *reply.Reason != "" {
+		fmt.Fprintf(out, " [%s]", sanitizeSearchSingleLine(*reply.Reason))
+	} else if reply.ReasonState != nil && *reply.ReasonState == kata.ReasonStateInvalid {
+		fmt.Fprint(out, " [invalid reason]")
+	}
 	if reply.EditedAt != nil {
 		fmt.Fprint(out, " [edited]")
 	}
 	fmt.Fprintln(out)
-	body := sanitizeSearchExcerpt(reply.Body)
+	rawBody := reply.Body
+	if reply.ReasonState != nil && *reply.ReasonState == kata.ReasonStateExplicit && reply.Evidence != nil {
+		rawBody = *reply.Evidence
+	}
+	body := sanitizeSearchExcerpt(rawBody)
 	for line := range strings.SplitSeq(body, "\n") {
 		fmt.Fprintf(out, "%s    %s\n", indent, line)
 	}

@@ -62,13 +62,14 @@ type KataPublishInput struct {
 }
 
 type KataCommentRequest struct {
-	JobID   int64  `json:"job_id,omitempty" doc:"Local roborev job ID"`
-	Issue   string `json:"issue,omitempty" doc:"Explicit Kata issue reference (project#short, short ID, or UID)"`
-	Workdir string `json:"workdir,omitempty" doc:"Optional working directory for resolving a bare Kata short ID"`
-	Target  string `json:"target" doc:"1-based finding number, exact comment UID, or exact c:<handle>"`
-	Kind    string `json:"kind" doc:"Reply kind: reply, confirm, refute, or supersede"`
-	Body    string `json:"body" doc:"Reply message or evidence"`
-	Force   bool   `json:"force,omitempty" doc:"Allow a duplicate reply kind from the same actor and teammate"`
+	JobID   int64   `json:"job_id,omitempty" doc:"Local roborev job ID"`
+	Issue   string  `json:"issue,omitempty" doc:"Explicit Kata issue reference (project#short, short ID, or UID)"`
+	Workdir string  `json:"workdir,omitempty" doc:"Optional working directory for resolving a bare Kata short ID"`
+	Target  string  `json:"target" doc:"1-based finding number, exact comment UID, or exact c:<handle>"`
+	Kind    string  `json:"kind" doc:"Reply kind: reply, confirm, refute, or supersede"`
+	Reason  *string `json:"reason,omitempty" doc:"Optional refute classification: false-positive, spurious, or risk-accepted"`
+	Body    string  `json:"body" doc:"Reply message or evidence"`
+	Force   bool    `json:"force,omitempty" doc:"Allow a duplicate reply kind from the same actor and teammate"`
 }
 
 type KataCommentInput struct {
@@ -83,6 +84,7 @@ type KataCommentResponse struct {
 	Author     string `json:"author"`
 	Teammate   string `json:"teammate,omitempty"`
 	Kind       string `json:"kind"`
+	Reason     string `json:"reason,omitempty"`
 	ReplyToUID string `json:"reply_to_uid"`
 	Changed    bool   `json:"changed"`
 }
@@ -248,6 +250,14 @@ func (s *Server) humaKataComment(ctx context.Context, in *KataCommentInput) (*Ka
 	if strings.TrimSpace(req.Body) == "" {
 		return nil, huma.Error400BadRequest("body is required")
 	}
+	encodedBody, err := kata.EncodeRefuteReason(kind, req.Body, req.Reason)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	reason := ""
+	if req.Reason != nil {
+		reason = *req.Reason
+	}
 
 	workdir := strings.TrimSpace(req.Workdir)
 	var reviewID uuid.UUID
@@ -284,7 +294,7 @@ func (s *Server) humaKataComment(ctx context.Context, in *KataCommentInput) (*Ka
 		if lookup.shown == nil {
 			return nil, huma.Error404NotFound("no published Kata issue found for this review")
 		}
-		out, err := postKataReply(ctx, apiClient, kataCfg, lookup.shown, lookup.projectName, reviewID, findingCount, targetRef, kataKind, req.Body, req.Force)
+		out, err := postKataReply(ctx, apiClient, kataCfg, lookup.shown, lookup.projectName, reviewID, findingCount, targetRef, kataKind, reason, encodedBody, req.Force)
 		if err != nil {
 			return nil, mapKataHumaError(err)
 		}
@@ -299,7 +309,7 @@ func (s *Server) humaKataComment(ctx context.Context, in *KataCommentInput) (*Ka
 	if err != nil {
 		return nil, mapKataHumaError(err)
 	}
-	out, err := postKataReply(ctx, apiClient, kataCfg, shown, projectName, uuid.Nil(), 0, targetRef, kataKind, req.Body, req.Force)
+	out, err := postKataReply(ctx, apiClient, kataCfg, shown, projectName, uuid.Nil(), 0, targetRef, kataKind, reason, encodedBody, req.Force)
 	if err != nil {
 		return nil, mapKataHumaError(err)
 	}
@@ -316,6 +326,7 @@ func postKataReply(
 	findingCount int,
 	targetRef string,
 	kind gen.CommentRequestBodyKind,
+	reason string,
 	body string,
 	force bool,
 ) (KataCommentResponse, error) {
@@ -355,6 +366,7 @@ func postKataReply(
 		Author:     posted.Comment.Author,
 		Teammate:   derefString(posted.Comment.Teammate),
 		Kind:       string(kind),
+		Reason:     reason,
 		ReplyToUID: target.UID,
 		Changed:    posted.Changed,
 	}, nil

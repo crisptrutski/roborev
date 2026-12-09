@@ -29,7 +29,7 @@ func (s *Server) buildInsightsPrompt(
 		return "", 0, nil
 	}
 
-	measured, err := s.db.GetFindingStats(ctx, storage.SummaryOptions{
+	measured, err := s.findingStats(ctx, storage.SummaryOptions{
 		RepoPath: repoRoot, Branch: branch, Since: since, AsOf: asOf,
 	}, "severity")
 	if err != nil {
@@ -204,7 +204,7 @@ func (s *Server) fetchPriorInsights(
 		Suggestion:  chosen.suggestion,
 	}
 	if chosen.scope != nil {
-		baseline, err := s.db.GetFindingStats(ctx, storage.SummaryOptions{
+		baseline, err := s.findingStats(ctx, storage.SummaryOptions{
 			RepoPath: repoRoot, Branch: chosen.scope.Branch, Since: chosen.scope.Since, AsOf: chosen.scope.AsOf,
 		}, "severity")
 		if err != nil {
@@ -214,7 +214,7 @@ func (s *Server) fetchPriorInsights(
 		prior.Baseline = baseline
 		if !chosen.scope.AsOf.Before(since) && chosen.scope.AsOf.Before(asOf) {
 			postSince := chosen.scope.AsOf.Add(time.Nanosecond)
-			after, err := s.db.GetFindingStats(ctx, storage.SummaryOptions{
+			after, err := s.findingStats(ctx, storage.SummaryOptions{
 				RepoPath: repoRoot, Branch: chosen.scope.Branch, Since: postSince, AsOf: asOf,
 			}, "severity")
 			if err != nil {

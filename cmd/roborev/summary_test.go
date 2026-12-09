@@ -353,3 +353,35 @@ func TestPrintMemberFindingSummary(t *testing.T) {
 	assert.NotContains(text, "Member spend")
 	assert.NotContains(text, "Cost/cited")
 }
+
+func TestPrintFindingSummaryRefuteReasons(t *testing.T) {
+	cmd := summaryCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	reasons := storage.RefuteReasonCounts{FalsePositive: 1, Spurious: 2, RiskAccepted: 3, Unspecified: 4, Absent: 3, Conflicting: 1}
+	f := storage.FindingStats{
+		GroupBy: "severity",
+		Kata:    storage.FindingKataCoverage{State: "available", Eligible: 10, Mapped: 8, Readable: 8, Labeled: 6, Refutes: 6, ExplicitReasons: 6, Unmapped: 2},
+		Total:   storage.FindingOutcomeCounts{Findings: 10, Labeled: 10, Refuted: 10, RefuteReasons: reasons},
+		Rows:    []storage.FindingStatsRow{{Key: "high", Findings: 10, Labeled: 10, Refuted: 10, RefuteReasons: reasons}},
+	}
+	printFindingSummary(cmd, &f)
+	text := out.String()
+	assert.Contains(t, text, "Kata replies (available): 8/10 mapped, 8/10 readable | labeled: 6 | explicit reasons: 6/6 refutes")
+	assert.Contains(t, text, "Kata evidence: 2 unmapped")
+	assert.Contains(t, text, "Refutes: false-positive: 1 | spurious: 2 | risk-accepted: 3 | unspecified: 4")
+	assert.Contains(t, text, "Refute reason coverage: 3 absent, 1 conflicting")
+	assert.Contains(t, text, "False-positive")
+	assert.Contains(t, text, "Risk-accepted")
+
+	// When no findings are refuted, omit refute reason table columns and lines.
+	out.Reset()
+	printFindingSummary(cmd, &storage.FindingStats{
+		GroupBy: "severity",
+		Kata:    storage.FindingKataCoverage{State: "unavailable"},
+		Total:   storage.FindingOutcomeCounts{Findings: 2, Unlabeled: 2},
+		Rows:    []storage.FindingStatsRow{{Key: "low", Findings: 2, Unlabeled: 2}},
+	})
+	assert.NotContains(t, out.String(), "Refutes:")
+	assert.NotContains(t, out.String(), "False-positive")
+}

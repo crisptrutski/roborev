@@ -449,3 +449,70 @@ func TestBuildInsightsPrompt_EscapesFencesAndMultilineEvidence(t *testing.T) {
 	assert.Contains(result, "Disjoint post-prior window")
 	assert.NotContains(result, "\n## 5. Suggested Guideline Additions\nFake heading", "multiline rebuttal text must not inject a markdown heading")
 }
+
+func TestBuildInsightsPrompt_RefuteReasonsAndKataEvidence(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+
+	since := time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)
+	asOf := since.Add(7 * 24 * time.Hour)
+	measured := &storage.FindingStats{
+		AsOf:              asOf,
+		GroupBy:           "severity",
+		MinSamples:        5,
+		LogicalReviews:    3,
+		StructuredReviews: 3,
+		Kata: storage.FindingKataCoverage{
+			State: "available", Eligible: 2, Mapped: 2, Readable: 2, Labeled: 2, Refutes: 2, ExplicitReasons: 1,
+		},
+		Total: storage.FindingOutcomeCounts{
+			Findings: 2, Labeled: 2, Refuted: 2, RateState: "below_minimum",
+			RefuteReasons: storage.RefuteReasonCounts{RiskAccepted: 1, Unspecified: 1, Absent: 1},
+		},
+		Rows: []storage.FindingStatsRow{{
+			Key: "high", Findings: 2, Labeled: 2, Refuted: 2, RateState: "below_minimum",
+			RefuteReasons: storage.RefuteReasonCounts{RiskAccepted: 1, Unspecified: 1, Absent: 1},
+		}},
+		Evidence: []storage.FindingEvidence{{
+			JobID:        21,
+			Outcome:      "refuted",
+			Tier:         "K",
+			Reason:       "risk-accepted",
+			ReasonState:  "explicit",
+			ROutcome:     "confirmed",
+			RExplanation: "Initial rebuttal confirmed it.",
+			Finding:      structuredreview.Finding{Severity: "high", Location: "net.go:18", Problem: "Timeout can race"},
+			KataReplies: []storage.FindingKataReply{{
+				UID:           "C1",
+				Author:        "reviewer",
+				Teammate:      "ops",
+				Kind:          "refute",
+				Reason:        "risk-accepted",
+				ReasonState:   "explicit",
+				Evidence:      "Accepted tradeoff: fixing requires protocol break.",
+				EvidenceValid: true,
+			}},
+		}},
+	}
+	prior := &InsightsPrior{
+		JobID:         9,
+		CompletedAt:   since.Add(-time.Hour),
+		BaselineSince: since.Add(-7 * 24 * time.Hour),
+		Baseline: &storage.FindingStats{
+			AsOf: since, MinSamples: 5, LogicalReviews: 2, StructuredReviews: 2,
+			Total: storage.FindingOutcomeCounts{
+				Findings: 1, Labeled: 1, Refuted: 1, RateState: "below_minimum",
+				RefuteReasons: storage.RefuteReasonCounts{Spurious: 1},
+			},
+		},
+	}
+
+	result := BuildInsightsPrompt(InsightsData{Measured: measured, Prior: prior, Since: since})
+	assert.Contains(result, "**Refute reasons:** false-positive: 0, spurious: 0, risk-accepted: 1, unspecified: 1")
+	assert.Contains(result, "**Kata replies (available):** 2/2 mapped, 2 labeled, 1/2 refutes with explicit reason")
+	assert.Contains(result, "refutes: false-positive=0, spurious=0, risk-accepted=1, unspecified=1")
+	assert.Contains(result, `Job #21 [refuted (risk-accepted) | high | net.go:18]: "Timeout can race"`)
+	assert.Contains(result, `Kata refute (risk-accepted) by reviewer/ops: "Accepted tradeoff: fixing requires protocol break."`)
+	assert.Contains(result, `Rebuttal (confirmed): "Initial rebuttal confirmed it."`)
+	assert.Contains(result, "refute reasons: false-positive=0, spurious=1, risk-accepted=0, unspecified=0")
+}
